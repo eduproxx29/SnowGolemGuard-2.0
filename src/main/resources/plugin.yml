@@ -1,0 +1,4 @@
+name: SnowGolemGuard
+version: '2.0'
+main: com.eduproxx.snowgolemguard.SnowGolemGuard
+api-version: '1.21'
