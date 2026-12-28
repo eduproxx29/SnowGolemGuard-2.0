@@ -232,15 +232,13 @@ public class SnowGolemGuard extends JavaPlugin implements Listener {
 
     private void tickRespawns() {
         if (pendingRespawns.isEmpty()) return;
-        Iterator> it = pendingRespawns.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<Location, RespawnData> entry = it.next();
-            Location loc = entry.getKey();
-            RespawnData d = entry.getValue();
+        for (Location loc : new ArrayList<>(pendingRespawns.keySet())) {
+            RespawnData d = pendingRespawns.get(loc);
+            if (d == null) continue;
             int next = d.secondsLeft() - 1;
 
             if (next <= 0) {
-                it.remove();
+                pendingRespawns.remove(loc);
                 if (loc.getBlock().getType() == Material.PACKED_ICE) {
                     Snowman golem = (Snowman) loc.getWorld().spawnEntity(loc.clone().add(0.5, 1.0, 0.5), EntityType.SNOW_GOLEM);
                     initGolemData(golem, d.ownerId(), d.ownerName(), d.radius(), d.damage(), d.maxHealth(),
@@ -250,7 +248,7 @@ public class SnowGolemGuard extends JavaPlugin implements Listener {
                     removeBlockLabel(loc);
                 }
             } else {
-                entry.setValue(new RespawnData(d.ownerId(), d.ownerName(), d.radius(), d.damage(), d.maxHealth(),
+                pendingRespawns.put(loc, new RespawnData(d.ownerId(), d.ownerName(), d.radius(), d.damage(), d.maxHealth(),
                         d.follow(), d.blacklist(), d.turretMode(), d.fireResist(), d.fireAspect(), d.soulSlow(), next));
                 UUID labelId = blockToLabel.get(loc);
                 if (labelId != null && Bukkit.getEntity(labelId) instanceof TextDisplay td) {
