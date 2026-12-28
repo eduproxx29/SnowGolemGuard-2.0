@@ -263,24 +263,78 @@ public class SnowGolemGuard extends JavaPlugin implements Listener {
         for (World world : Bukkit.getWorlds()) {
             for (Snowman golem : world.getEntitiesByClass(Snowman.class)) {
                 PersistentDataContainer pdc = golem.getPersistentDataContainer();
-                if (!pdc.has(ownerKey, PersistentDataType.STRING)) continue;
+                String ownerStr = pdc.get(ownerKey, PersistentDataType.STRING);
+                if (ownerStr == null) continue;
 
                 boolean turret = pdc.getOrDefault(turretModeKey, PersistentDataType.BYTE, (byte) 1) == 1;
+                int radius = pdc.getOrDefault(radiusKey, PersistentDataType.INTEGER, 24);
+
+                // En modo torreta lo mantiene clavado al centro del bloque de hielo
                 if (turret) {
                     Location base = golemToBlock.get(golem.getUniqueId());
                     if (base != null) {
                         Location center = base.clone().add(0.5, 1.0, 0.5);
-                        if (golem.getLocation().distanceSquared(center) > 0.2) {
+                        if (golem.getLocation().distanceSquared(center) > 0.25) {
                             golem.teleport(center);
                         }
                     }
                 }
 
+                // 1. Revisa si ya tiene un objetivo forzado válido (PvP o Blacklist)
+                LivingEntity target = null;
                 UUID fId = forcedTarget.get(golem.getUniqueId());
-                if (fId == null) continue;
-                Entity e = Bukkit.getEntity(fId);
-                if (!(e instanceof LivingEntity target) || target.isDead()) continue;
+                if (fId != null) {
+                    Entity e = Bukkit.getEntity(fId);
+                    if (e instanceof LivingEntity le && !le.isDead()
+                            && le.getWorld().equals(world)
+                            && le.getLocation().distanceSquared(golem.getLocation()) <= radius * radius) {
+                        if (!(le instanceof Player p) || (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE)) {
+                            target = le;
+                        }
+                    } else {
+                        forcedTarget.remove(golem.getUniqueId());
+                    }
+                }
 
+                // 2. Si no tiene objetivo forzado, busca Blacklist o mobs hostiles cercanos
+                if (target == null) {
+                    String blStr = pdc.getOrDefault(blacklistKey, PersistentDataType.STRING, "");
+                    Set<String> bl = new HashSet<>();
+                    if (!blStr.isEmpty()) {
+                        for (String name : blStr.split(",")) {
+                            if (!name.trim().isEmpty()) bl.add(name.trim().toLowerCase());
+                        }
+                    }
+
+                    double bestDistSq = radius * radius;
+                    for (Entity e : golem.getNearbyEntities(radius, radius, radius)) {
+                        if (!(e instanceof LivingEntity le) || le.isDead() || e.equals(golem)) continue;
+                        if (le instanceof Player p) {
+                            if (p.getUniqueId().toString().equals(ownerStr)) continue;
+                            if ((p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE)
+                                    && bl.contains(p.getName().toLowerCase())) {
+                                double dSq = le.getLocation().distanceSquared(golem.getLocation());
+                                if (dSq < bestDistSq) {
+                                    bestDistSq = dSq;
+                                    target = le;
+                                }
+                            }
+                        } else if (le instanceof Monster) {
+                            double dSq = le.getLocation().distanceSquared(golem.getLocation());
+                            if (dSq < bestDistSq) {
+                                bestDistSq = dSq;
+                                target = le;
+                            }
+                        }
+                    }
+                    if (target != null) {
+                        forcedTarget.put(golem.getUniqueId(), target.getUniqueId());
+                    }
+                }
+
+                if (target == null) continue;
+
+                // Control de cadencia de disparo
                 int cd = shootCooldown.getOrDefault(golem.getUniqueId(), 0);
                 if (cd > 0) {
                     shootCooldown.put(golem.getUniqueId(), cd - 1);
@@ -290,14 +344,14 @@ public class SnowGolemGuard extends JavaPlugin implements Listener {
                 // Dispara la bola de nieve hacia el objetivo
                 Location from = golem.getEyeLocation();
                 Vector dir = target.getEyeLocation().toVector().subtract(from.toVector()).normalize();
-                Snowball sb = world.spawn(from.add(dir), Snowball.class);
+                Snowball sb = world.spawn(from.clone().add(dir.clone().multiply(0.8)), Snowball.class);
                 sb.setShooter(golem);
                 sb.setVelocity(dir.multiply(1.6));
                 if (pdc.getOrDefault(fireAspectKey, PersistentDataType.BYTE, (byte) 0) == 1) {
                     sb.setFireTicks(100);
                 }
 
-                // En ticks de 0.5s: 1 = cada 0.5s (Torreta), 4 = cada 2.0s (Vigilante)
+                // 0 = cada 0.5s (Torreta), 3 = cada 2.0s (Vigilante)
                 shootCooldown.put(golem.getUniqueId(), turret ? 0 : 3);
             }
         }
